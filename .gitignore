@@ -1,0 +1,12 @@
+node_modules
+dist
+.env
+.env.local
+.DS_Store
+
+# Backend runtime data (SQLite database + WAL files)
+server/data/
+server/.env
+
+# Logs
+*.log
