@@ -69,7 +69,7 @@ function DockButton({
 
   return (
     <button
-      ref={glassRef as React.RefObject<HTMLButtonElement>}
+      ref={glassRef as React.Ref<HTMLButtonElement>}
       className={classes}
       onClick={onClick}
       style={{ background: 'transparent' }}

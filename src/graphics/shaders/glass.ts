@@ -15,6 +15,10 @@
  * The surface is clipped to a rounded rectangle (uRadius) so it matches the
  * CSS border-radius of the host element, and outputs premultiplied alpha for
  * correct compositing over the base ambience layer.
+ *
+ * uLightMode lifts the glass body to milk glass in light scenes: the tint is
+ * strengthened and alpha raised so text on a light board stays readable, while
+ * dark scenes keep the clear refractive look.
  */
 
 export const glassVert = /* glsl */ `#version 300 es
@@ -55,6 +59,9 @@ uniform float uTintAlpha;     // material tint opacity
 uniform float uSpecular;      // specular highlight strength
 uniform float uFresnelPower;  // Fresnel edge falloff
 uniform vec3  uLightPos;      // moving light source position (uv, scene space)
+
+// Theme / scene.
+uniform float uLightMode;     // 1 = light scene (milk glass), 0 = dark
 
 // Quality feature flags (0 or 1).
 uniform float uRefraction;
@@ -201,16 +208,20 @@ void main() {
 
   // --- Fresnel reflections + specular --------------------------------
   vec3 reflected = vec3(0.0);
+  // Hoisted so it is valid in scope for the composite below (previously this
+  // was declared inside the if block, which is a compile error in GLSL ES 3.00).
+  float fres = 0.0;
   if (uReflections > 0.5) {
     // Fresnel: stronger at grazing angles (edges).
-    float fres = pow(1.0 - clamp(1.0 - d * 1.6, 0.0, 1.0), uFresnelPower);
+    fres = pow(1.0 - clamp(1.0 - d * 1.6, 0.0, 1.0), uFresnelPower);
     fres = mix(fres, 0.85, edge); // edges are highly reflective.
     // Reflect the scene across the surface (mirror the uv vertically + offset).
     vec2 reflUv = clamp(vec2(uv.x, 1.0 - uv.y) + refr * 0.5, vec2(0.0), vec2(1.0));
     reflected = texture(uScene, reflUv).rgb;
 
     // Specular highlight from the moving light source.
-    vec2 lp = uLightPos;
+    // uLightPos is a vec3; the light is in the xy plane, so take .xy.
+    vec2 lp = uLightPos.xy;
     lp.x *= aspect;
     float specD = length(p - lp);
     float spec = exp(-specD * specD * 60.0) * uSpecular;
@@ -223,17 +234,24 @@ void main() {
   float fresMix = uReflections > 0.5 ? fresnelMix(d, edge, uFresnelPower) : 0.0;
   vec3 glass = mix(refracted, reflected, clamp(fresMix, 0.0, 0.85));
 
-  // Material tint (smoked = dark, crystal = clear, etc.).
+  // Material tint (smoke = dark, crystal = clear, etc.).
   glass = mix(glass, glass * uTint, uTintAlpha);
+
+  // In light scenes the glass body lifts to milk glass: a white wash raises
+  // readability without replacing the optical refraction. The wash is added,
+  // not used as a substitute for the refraction/reflection pass.
+  float milk = uLightMode * (1.0 - uTintAlpha) * 0.5;
+  glass = mix(glass, mix(glass, vec3(0.97, 0.98, 1.0), 0.6), milk);
 
   // Reflective edge rim.
   float rim = edge * 0.5 * (uReflections > 0.5 ? 1.0 : 0.3);
   glass += vec3(0.75, 0.70, 0.85) * rim;
 
   // Alpha: glass is mostly transparent, with edge opacity and tint.
-  // High enough to clearly show the refracted/distorted background.
+  // High enough to clearly show the refracted/distorted background. In light
+  // scenes the milk glass raises alpha so text on the surface stays readable.
   float alpha = clamp(
-    0.78 + uTintAlpha * 0.15 + rim * 0.2 + (uReflections > 0.5 ? fres * 0.15 : 0.0),
+    0.78 + uTintAlpha * 0.15 + rim * 0.2 + (uReflections > 0.5 ? fres * 0.15 : 0.0) + milk * 0.22,
     0.0,
     0.96
   );

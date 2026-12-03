@@ -1,0 +1,961 @@
+/* ============================================================================
+   SONORA — themes, fluid motion, and the appearance studio
+
+   Loaded LAST (after styles.css) on purpose: every rule here is a theme
+   override / motion token / studio style that has to win the cascade at equal
+   specificity against the base stylesheet.
+
+   Three themes, selected by <html data-theme>:
+
+     liquid     (default) iOS-style liquid glass over a pale iridescent sky
+     porcelain  the original dark SONORA look — untouched; this file adds motion
+     ember      dark gunmetal clay with rose-gold rims and a hot core
+
+   Two things make a skin possible without rewriting the base CSS:
+
+     1. The theme token blocks below replace the shared custom properties
+        (--ink-*, --board-*, --accent, --glass-*, …). Components that read those
+        tokens re-skin at once.
+     2. Targeted override rules restyle the actual SONORA surface classes
+        (.sidebar, .hero-panel, .playlist-card, .mini-player, …) per theme, so
+        the look changes even where the base stylesheet hardcodes a colour.
+
+   Honest note on blur. The optical engine (WebGL2) is the real glass renderer in
+   every theme. The liquid theme additionally uses CSS backdrop-filter blur as a
+   user-requested material on its translucent surfaces — scoped to
+   [data-theme='liquid'] only, and switched off for Glass Lite/Off, reduced
+   transparency, and unsupported browsers. Porcelain and ember never use it.
+   ========================================================================== */
+
+/* Spacing / radius / font tokens for the studio (not in the base stylesheet). */
+:root {
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-5: 24px;
+  --r-sm: 8px;
+  --r-md: 14px;
+  --fs-xs: 11px;
+  --fs-sm: 13px;
+
+  /* Motion tokens (overridden by data-fluid below). */
+  --fx-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --fx-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --fx-fast: 180ms;
+  --fx-mid: 420ms;
+  --fx-slow: 620ms;
+  --fx-slide: 34px;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    /* A real damped spring sampled into linear(): overshoots ~8% and settles. */
+    --fx-spring: linear(
+      0, 0.18 2%, 0.52 5.5%, 0.86 10%, 1.04 14.5%, 1.09 18%, 1.07 22%,
+      1.03 28%, 1.005 36%, 0.997 46%, 1
+    );
+  }
+}
+
+/* lively: springs everywhere (the default). */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-fluid='lively']:not([data-motion='reduced']) {
+    --ease-spring: var(--fx-spring);
+    --t-med: 420ms;
+    --t-slow: 640ms;
+  }
+
+  /* smooth: same choreography, no overshoot. */
+  :root[data-fluid='smooth']:not([data-motion='reduced']) {
+    --fx-spring: var(--fx-ease);
+    --ease-spring: var(--fx-ease);
+    --t-med: 360ms;
+    --t-slow: 560ms;
+    --fx-slide: 18px;
+  }
+}
+
+/* off: nothing travels. Same switch the OS preference throws. */
+:root[data-fluid='off'] {
+  --fx-fast: 1ms;
+  --fx-mid: 1ms;
+  --fx-slow: 1ms;
+  --fx-slide: 0px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fx-fast: 1ms;
+    --fx-mid: 1ms;
+    --fx-slow: 1ms;
+    --fx-slide: 0px;
+  }
+}
+
+:root[data-motion='reduced'] {
+  --fx-fast: 1ms;
+  --fx-mid: 1ms;
+  --fx-slow: 1ms;
+  --fx-slide: 0px;
+}
+
+/* ---------------------------------------------------- sliding page change --- */
+
+/* The wrapper replaces nothing visually: it is a flex column like the page
+   content, and it is re-keyed per route, so every navigation mounts a fresh
+   element and the animation plays. fill-mode is `backwards`, never `both`: a
+   forwards fill would pin a transform on the wrapper and re-parent every
+   position:fixed child. */
+.route {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.route {
+  animation: routeFwd var(--fx-slow) var(--fx-ease) backwards;
+}
+
+.route[data-dir='back'] {
+  animation-name: routeBack;
+}
+
+@keyframes routeFwd {
+  from { opacity: 0; transform: translate3d(var(--fx-slide), 0, 0) scale(0.992); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes routeBack {
+  from { opacity: 0; transform: translate3d(calc(var(--fx-slide) * -1), 0, 0) scale(0.992); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Cards and tiles rise in a short cascade. Delay is capped so a long list never
+   makes the last row wait. Mapped to SONORA's real card classes. */
+.route :is(.music-card, .playlist-card, .library-card, .mood-tile, .hero-panel, .upgrade-card, .search-box) {
+  animation: riseIn var(--fx-mid) var(--fx-spring) backwards;
+  animation-delay: calc(min(var(--i, 0), 9) * 42ms + 60ms);
+}
+
+.route :is(.music-card, .playlist-card, .library-card, .mood-tile, .hero-panel, .upgrade-card, .search-box):nth-child(2) { --i: 1; }
+.route :is(.music-card, .playlist-card, .library-card, .mood-tile, .hero-panel, .upgrade-card, .search-box):nth-child(3) { --i: 2; }
+.route :is(.music-card, .playlist-card, .library-card, .mood-tile, .hero-panel, .upgrade-card, .search-box):nth-child(4) { --i: 3; }
+.route :is(.music-card, .playlist-card, .library-card, .mood-tile, .hero-panel, .upgrade-card, .search-box):nth-child(5) { --i: 4; }
+.route :is(.music-card, .playlist-card, .library-card, .mood-tile, .hero-panel, .upgrade-card, .search-box):nth-child(6) { --i: 5; }
+.route :is(.music-card, .playlist-card, .library-card, .mood-tile, .hero-panel, .upgrade-card, .search-box):nth-child(7) { --i: 6; }
+.route :is(.music-card, .playlist-card, .library-card, .mood-tile, .hero-panel, .upgrade-card, .search-box):nth-child(8) { --i: 7; }
+.route :is(.music-card, .playlist-card, .library-card, .mood-tile, .hero-panel, .upgrade-card, .search-box):nth-child(n + 9) { --i: 8; }
+
+@keyframes riseIn {
+  from { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ------------------------------------------------- sheets, player, toasts --- */
+
+.sheet-scrim {
+  animation: scrimIn var(--fx-mid) var(--fx-ease) backwards;
+}
+
+.sheet {
+  animation: sheetRise var(--fx-slow) var(--fx-spring) backwards;
+}
+
+.player-content {
+  animation: playerRise var(--fx-slow) var(--fx-spring) backwards;
+}
+
+.toast {
+  animation: toastSlide var(--fx-mid) var(--fx-spring) backwards;
+}
+
+.mini-player {
+  animation: miniRise var(--fx-slow) var(--fx-spring) backwards;
+}
+
+@keyframes scrimIn { from { opacity: 0; } }
+@keyframes sheetRise { from { opacity: 0; transform: translate3d(0, 56px, 0) scale(0.96); } }
+@keyframes playerRise { from { opacity: 0; transform: translate3d(0, 72px, 0) scale(0.97); } }
+@keyframes toastSlide { from { opacity: 0; transform: translate(-50%, 28px) scale(0.94); } }
+/* .mini-player is centred with translateX(-50%), so the keyframes carry it. */
+@keyframes miniRise { from { opacity: 0; transform: translate(-50%, 40px) scale(0.94); } }
+
+/* ------------------------------------------------------ touch and press --- */
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme='liquid']:not([data-fluid='off']) :is(
+      .glass-button, .icon-button, .primary-button, .secondary-button,
+      .side-collection, .dock-item, .filter-row button, .mood-tile,
+      .music-card, .playlist-card, .library-card, .track-row, .upgrade-card
+    ),
+  :root[data-theme='ember']:not([data-fluid='off']) :is(
+      .glass-button, .icon-button, .primary-button, .secondary-button,
+      .side-collection, .dock-item, .filter-row button, .mood-tile,
+      .music-card, .playlist-card, .library-card, .track-row, .upgrade-card
+    ) {
+    transition-property: transform, box-shadow, background, color, border-color, opacity;
+    transition-duration: var(--fx-fast), var(--fx-mid), var(--fx-mid), var(--fx-mid), var(--fx-mid), var(--fx-mid);
+    transition-timing-function: var(--fx-spring);
+  }
+
+  :root[data-theme='liquid']:not([data-fluid='off']) :is(
+      .glass-button, .icon-button, .primary-button, .secondary-button,
+      .side-collection, .dock-item, .filter-row button, .track-row
+    ):active:not(:disabled),
+  :root[data-theme='ember']:not([data-fluid='off']) :is(
+      .glass-button, .icon-button, .primary-button, .secondary-button,
+      .side-collection, .dock-item, .filter-row button, .track-row
+    ):active:not(:disabled) {
+    transform: scale(0.94);
+  }
+
+  :root[data-theme='liquid']:not([data-fluid='off']) :is(.music-card, .playlist-card, .library-card, .mood-tile):active,
+  :root[data-theme='ember']:not([data-fluid='off']) :is(.music-card, .playlist-card, .library-card, .mood-tile):active {
+    transform: scale(0.975);
+  }
+}
+
+/* ============================================================================
+   LIQUID GLASS
+   ========================================================================== */
+
+:root[data-theme='liquid'] {
+  color-scheme: light;
+
+  --board-0: #d9e6f5;
+  --board-1: #e6eff9;
+  --board-2: #f2f7fd;
+  --stage-0: #d9e6f5;
+  --stage-1: #eaf1fa;
+  --aurora-1: #ffd2b8;
+  --aurora-2: #b9b4ff;
+  --aurora-3: #a8ecef;
+  --aurora-4: #ffc2e0;
+
+  --ink-1: #0f1b2d;
+  --ink-2: #2a3a52;
+  --ink-3: #46566e;
+  --ink-4: #7a8aa3;
+  --text-1: var(--ink-1);
+  --text-2: var(--ink-2);
+  --text-3: var(--ink-3);
+
+  --accent: #3b82f6;
+  --accent-strong: #2f6bd6;
+  --accent-ink: #ffffff;
+  --accent-glow: rgb(59 130 246 / 28%);
+
+  --glass-strength: 0.62;
+  --glass-blur-px: 22px;
+
+  /* The shared recipe. strength 0.3..1 maps to fill alpha so the slider in
+     Settings is a real "how much body does the glass have" control. */
+  --lg-fill-a: rgb(255 255 255 / calc(0.24 + var(--glass-strength) * 0.5));
+  --lg-fill-b: rgb(244 249 255 / calc(0.1 + var(--glass-strength) * 0.34));
+  --lg-fill-sheet: rgb(250 253 255 / calc(0.5 + var(--glass-strength) * 0.42));
+  --lg-spec:
+    radial-gradient(130% 100% at 0% 0%, rgb(255 255 255 / 0.72), rgb(255 255 255 / 0) 46%),
+    radial-gradient(80% 70% at 100% 100%, rgb(176 204 255 / 0.3), rgb(176 204 255 / 0) 62%);
+  --lg-rim:
+    inset 0 1px 0 rgb(255 255 255 / 0.95),
+    inset 1px 0 0 rgb(255 255 255 / 0.55),
+    inset 0 -1px 0 rgb(110 140 190 / 0.26),
+    inset -1px 0 0 rgb(110 140 190 / 0.18),
+    inset 0 0 24px rgb(255 255 255 / 0.3);
+  --lg-cast:
+    0 24px 46px -24px rgb(40 72 140 / 0.44),
+    0 6px 16px -8px rgb(40 72 140 / 0.24);
+  --lg-edge: 1px solid rgb(255 255 255 / 0.62);
+  --lg-filter: blur(var(--glass-blur-px)) saturate(185%) brightness(1.04);
+
+  --porcelain-0: rgb(255 255 255 / 0.66);
+  --porcelain-1: rgb(250 253 255 / 0.5);
+  --porcelain-2: rgb(240 247 255 / 0.42);
+  --porcelain-3: rgb(176 198 228 / 0.5);
+
+  --light: rgb(255 255 255 / 0.95);
+  --light-soft: rgb(255 255 255 / 0.7);
+  --shade: rgb(40 72 140 / 0.26);
+  --shade-soft: rgb(40 72 140 / 0.14);
+
+  --porcelain-raised: var(--lg-rim), var(--lg-cast);
+  --porcelain-raised-flat:
+    var(--lg-rim),
+    0 10px 22px -12px rgb(40 72 140 / 0.34);
+  --porcelain-sunken:
+    inset 0 2px 7px rgb(40 72 140 / 0.2),
+    inset 0 -1px 0 rgb(255 255 255 / 0.85),
+    inset 0 0 0 1px rgb(120 150 200 / 0.22);
+
+  --glass-edge: rgb(255 255 255 / 0.8);
+  --glass-edge-soft: rgb(255 255 255 / 0.5);
+  --glass-shadow: var(--lg-cast);
+}
+
+/* The scene behind the UI (also what shows when WebGL is unavailable). */
+:root[data-theme='liquid'] body {
+  background:
+    radial-gradient(60% 50% at 12% 6%, rgb(255 205 175 / 0.8), transparent 70%),
+    radial-gradient(55% 48% at 92% 14%, rgb(176 170 255 / 0.75), transparent 70%),
+    radial-gradient(70% 60% at 50% 104%, rgb(150 232 238 / 0.7), transparent 72%),
+    linear-gradient(180deg, var(--board-2), var(--board-0));
+  background-attachment: fixed;
+}
+
+:root[data-theme='liquid'] .app-shell.optical-shell {
+  background:
+    radial-gradient(60% 50% at 12% 6%, rgb(255 205 175 / 0.8), transparent 70%),
+    radial-gradient(55% 48% at 92% 14%, rgb(176 170 255 / 0.75), transparent 70%),
+    radial-gradient(70% 60% at 50% 104%, rgb(150 232 238 / 0.7), transparent 72%),
+    linear-gradient(180deg, var(--board-2), var(--board-0));
+}
+
+:root[data-theme='liquid'] h1,
+:root[data-theme='liquid'] .page-title h1 {
+  letter-spacing: -0.03em;
+}
+
+/* ---- surfaces that are glass in this theme -------------------------------- */
+
+/* Sidebar: translucent white panel with the liquid filter. */
+:root[data-theme='liquid'] .sidebar {
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.44), rgb(244 249 255 / 0.24));
+  border-right: var(--lg-edge);
+  color: var(--ink-1);
+  -webkit-backdrop-filter: var(--lg-filter);
+  backdrop-filter: var(--lg-filter);
+}
+
+:root[data-theme='liquid'] .brand,
+:root[data-theme='liquid'] .sidebar-label,
+:root[data-theme='liquid'] .sidebar nav button,
+:root[data-theme='liquid'] .side-collection,
+:root[data-theme='liquid'] .upgrade-card,
+:root[data-theme='liquid'] .profile-button {
+  color: var(--ink-1);
+}
+
+:root[data-theme='liquid'] .sidebar-label { color: var(--ink-3); }
+:root[data-theme='liquid'] .sidebar nav button,
+:root[data-theme='liquid'] .side-collection { color: var(--ink-2); }
+:root[data-theme='liquid'] .sidebar nav button:hover,
+:root[data-theme='liquid'] .side-collection:hover { color: var(--ink-1); }
+:root[data-theme='liquid'] .side-active {
+  color: var(--ink-1) !important;
+  background: linear-gradient(100deg, rgb(59 130 246 / 0.18), rgb(99 195 216 / 0.1));
+  box-shadow: inset 2px 0 var(--accent);
+}
+:root[data-theme='liquid'] .upgrade-card {
+  border-color: rgb(59 130 246 / 0.25);
+  background: linear-gradient(145deg, rgb(59 130 246 / 0.12), rgb(32 72 87 / 0.08));
+  color: var(--ink-1);
+}
+:root[data-theme='liquid'] .upgrade-card strong { color: var(--ink-1); }
+:root[data-theme='liquid'] .upgrade-card small { color: var(--ink-3); }
+:root[data-theme='liquid'] .upgrade-card button { color: var(--accent-strong); }
+:root[data-theme='liquid'] .profile-button small { color: var(--ink-3); }
+:root[data-theme='liquid'] .profile-button > svg { color: var(--ink-3); }
+
+/* Hero panel and glass surfaces: the liquid recipe. */
+:root[data-theme='liquid'] :is(
+    .hero-panel, .optical-panel, .optical-surface, .playlist-card, .library-card,
+    .search-box, .mood-tile, .upgrade-card
+  ) {
+  background: var(--lg-spec), linear-gradient(150deg, var(--lg-fill-a), var(--lg-fill-b));
+  border: var(--lg-edge);
+  color: var(--ink-1);
+  -webkit-backdrop-filter: var(--lg-filter);
+  backdrop-filter: var(--lg-filter);
+}
+
+:root[data-theme='liquid'] .hero-panel {
+  background: var(--lg-spec), linear-gradient(150deg, var(--lg-fill-a), var(--lg-fill-b));
+  box-shadow: var(--lg-rim), var(--lg-cast);
+}
+
+/* Large floating surfaces: heavier body, because text sits on them. */
+:root[data-theme='liquid'] :is(.mini-player, .floating-dock, .player-content, .queue-drawer, .toast) {
+  background: var(--lg-spec), linear-gradient(155deg, var(--lg-fill-sheet), rgb(244 249 255 / calc(0.36 + var(--glass-strength) * 0.4)));
+  border: var(--lg-edge);
+  color: var(--ink-1);
+  box-shadow: var(--lg-rim), 0 40px 80px -28px rgb(40 72 140 / 0.5), 0 10px 26px -12px rgb(40 72 140 / 0.3);
+  -webkit-backdrop-filter: var(--lg-filter);
+  backdrop-filter: var(--lg-filter);
+}
+
+/* Topbar and page text. */
+:root[data-theme='liquid'] .topbar,
+:root[data-theme='liquid'] .breadcrumb,
+:root[data-theme='liquid'] .section-heading,
+:root[data-theme='liquid'] .section-heading p,
+:root[data-theme='liquid'] .page-title .eyebrow,
+:root[data-theme='liquid'] .greeting-chip,
+:root[data-theme='liquid'] .footer,
+:root[data-theme='liquid'] .empty-state p,
+:root[data-theme='liquid'] .music-card > small,
+:root[data-theme='liquid'] .playlist-card small,
+:root[data-theme='liquid'] .library-card small,
+:root[data-theme='liquid'] .track-copy small,
+:root[data-theme='liquid'] .track-duration,
+:root[data-theme='liquid'] .provider-tag {
+  color: var(--ink-3);
+}
+:root[data-theme='liquid'] .breadcrumb strong,
+:root[data-theme='liquid'] .section-heading h2,
+:root[data-theme='liquid'] .music-card > strong,
+:root[data-theme='liquid'] .playlist-card strong,
+:root[data-theme='liquid'] .library-card strong,
+:root[data-theme='liquid'] .track-copy strong,
+:root[data-theme='liquid'] .empty-state h3 {
+  color: var(--ink-1);
+}
+:root[data-theme='liquid'] .topbar { border-bottom-color: rgb(40 72 140 / 0.15); }
+:root[data-theme='liquid'] .icon-button { color: var(--ink-2); }
+:root[data-theme='liquid'] .icon-button:hover { background: rgb(40 72 140 / 0.08); color: var(--ink-1); }
+:root[data-theme='liquid'] .text-link { color: var(--accent-strong); }
+:root[data-theme='liquid'] .greeting-chip { border-color: rgb(40 72 140 / 0.15); }
+
+/* Buttons: accent primary gets the lit lozenge look. */
+:root[data-theme='liquid'] .primary-button {
+  background:
+    radial-gradient(120% 90% at 20% 0%, rgb(255 255 255 / 0.5), transparent 55%),
+    linear-gradient(170deg, var(--accent), var(--accent-strong));
+  color: var(--accent-ink);
+  border: 1px solid rgb(255 255 255 / 0.35);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.7),
+    inset 0 -2px 6px rgb(10 40 110 / 0.3),
+    0 14px 26px -10px var(--accent),
+    0 4px 10px -4px rgb(40 72 140 / 0.4);
+}
+:root[data-theme='liquid'] .secondary-button {
+  background: var(--lg-spec), linear-gradient(150deg, var(--lg-fill-a), var(--lg-fill-b));
+  color: var(--ink-1);
+  border: var(--lg-edge);
+  -webkit-backdrop-filter: var(--lg-filter);
+  backdrop-filter: var(--lg-filter);
+}
+:root[data-theme='liquid'] .glass-button { color: var(--ink-1); border-color: rgb(40 72 140 / 0.18); }
+:root[data-theme='liquid'] .glass-button:hover { color: var(--ink-1); }
+:root[data-theme='liquid'] .dock-item { color: var(--ink-2); }
+:root[data-theme='liquid'] .dock-item:hover { color: var(--ink-1); }
+:root[data-theme='liquid'] .dock-active {
+  color: var(--ink-1) !important;
+  background: var(--lg-spec), linear-gradient(120deg, rgb(59 130 246 / 0.2), rgb(92 179 198 / 0.12));
+  box-shadow: var(--lg-rim), 0 0 20px rgb(59 130 246 / 0.12);
+}
+
+:root[data-theme='liquid'] .toast { color: var(--ink-1); }
+:root[data-theme='liquid'] .drawer-scrim { background: rgb(30 52 92 / 0.28); }
+:root[data-theme='liquid'] .player-overlay { background: rgb(230 239 249 / 0.4); }
+:root[data-theme='liquid'] .player-backdrop { opacity: .5; }
+:root[data-theme='liquid'] .filter-row button {
+  color: var(--ink-2);
+  border-color: rgb(40 72 140 / 0.15);
+  background: rgb(255 255 255 / 0.25);
+}
+:root[data-theme='liquid'] .filter-active {
+  color: var(--accent-ink) !important;
+  background: rgb(59 130 246 / 0.2) !important;
+  border-color: rgb(59 130 246 / 0.4) !important;
+}
+
+/* A real lens on the biggest floating surfaces where the browser supports an
+   SVG filter as a backdrop. The map lives in GlassDefs. Ignored elsewhere. */
+@supports (backdrop-filter: url(#lg-bevel)) {
+  :root[data-theme='liquid']:not([data-glass='lite']):not([data-glass='off']) :is(.mini-player, .player-content, .toast, .queue-drawer) {
+    -webkit-backdrop-filter: blur(calc(var(--glass-blur-px) * 0.6)) url(#lg-bevel) saturate(185%);
+    backdrop-filter: blur(calc(var(--glass-blur-px) * 0.6)) url(#lg-bevel) saturate(185%);
+  }
+}
+
+/* ============================================================================
+   EMBER CLAY
+   ========================================================================== */
+
+:root[data-theme='ember'] {
+  color-scheme: dark;
+
+  --board-0: #14151a;
+  --board-1: #1b1c20;
+  --board-2: #26272d;
+  --stage-0: #14151a;
+  --stage-1: #212227;
+  --aurora-1: #6b3326;
+  --aurora-2: #4a2a2a;
+  --aurora-3: #2c2d34;
+  --aurora-4: #7a3b2c;
+
+  --ink-1: #f4e9e4;
+  --ink-2: #d8c8c1;
+  --ink-3: #b9a8a1;
+  --ink-4: #8d7d77;
+  --text-1: var(--ink-1);
+  --text-2: var(--ink-2);
+  --text-3: var(--ink-3);
+  --text-inverse: #1b1c20;
+
+  --accent: #e8997f;
+  --accent-strong: #d9785a;
+  --accent-ink: #20140f;
+  --accent-glow: rgb(232 153 127 / 34%);
+
+  --glass-strength: 0.62;
+  --glass-blur-px: 18px;
+
+  --porcelain-0: #3f4046;
+  --porcelain-1: #36373d;
+  --porcelain-2: #2c2d33;
+  --porcelain-3: #1c1d21;
+
+  --light: rgb(255 226 212 / 0.16);
+  --light-soft: rgb(255 226 212 / 0.24);
+  --shade: rgb(0 0 0 / 0.6);
+  --shade-soft: rgb(0 0 0 / 0.4);
+
+  --porcelain-raised:
+    10px 14px 26px -8px rgb(0 0 0 / 0.7),
+    3px 4px 8px -2px rgb(0 0 0 / 0.5),
+    -6px -6px 16px -8px rgb(255 226 212 / 0.1),
+    inset 0 1px 0 rgb(255 226 212 / 0.26),
+    inset 0 0 0 1px rgb(232 153 127 / 0.22),
+    inset 0 -1px 0 rgb(0 0 0 / 0.5);
+  --porcelain-raised-flat:
+    6px 8px 16px -6px rgb(0 0 0 / 0.65),
+    -4px -4px 10px -6px rgb(255 226 212 / 0.1),
+    inset 0 1px 0 rgb(255 226 212 / 0.22),
+    inset 0 0 0 1px rgb(232 153 127 / 0.2);
+  --porcelain-sunken:
+    inset 5px 6px 12px rgb(0 0 0 / 0.7),
+    inset -3px -3px 8px rgb(255 226 212 / 0.06),
+    inset 0 0 0 1px rgb(232 153 127 / 0.14);
+
+  --glass-edge: rgb(232 153 127 / 0.4);
+  --glass-edge-soft: rgb(232 153 127 / 0.2);
+  --glass-shadow: 0 20px 40px -18px rgb(0 0 0 / 0.7);
+}
+
+:root[data-theme='ember'] body {
+  background:
+    radial-gradient(70% 55% at 85% 0%, rgb(190 90 60 / 0.28), transparent 70%),
+    radial-gradient(60% 50% at 0% 100%, rgb(120 60 50 / 0.22), transparent 70%),
+    linear-gradient(180deg, var(--board-2), var(--board-0));
+  background-attachment: fixed;
+}
+
+:root[data-theme='ember'] .app-shell.optical-shell {
+  background:
+    radial-gradient(70% 55% at 85% 0%, rgb(190 90 60 / 0.28), transparent 70%),
+    radial-gradient(60% 50% at 0% 100%, rgb(120 60 50 / 0.22), transparent 70%),
+    #14151a;
+}
+
+:root[data-theme='ember'] .sidebar {
+  background: linear-gradient(170deg, #2d2e34, #222328);
+  border-right: 1px solid rgb(232 153 127 / 0.2);
+}
+
+:root[data-theme='ember'] .brand,
+:root[data-theme='ember'] .sidebar-label,
+:root[data-theme='ember'] .sidebar nav button,
+:root[data-theme='ember'] .side-collection,
+:root[data-theme='ember'] .upgrade-card,
+:root[data-theme='ember'] .profile-button {
+  color: var(--ink-1);
+}
+:root[data-theme='ember'] .sidebar-label { color: var(--ink-3); }
+:root[data-theme='ember'] .sidebar nav button,
+:root[data-theme='ember'] .side-collection { color: var(--ink-2); }
+:root[data-theme='ember'] .side-active {
+  color: var(--accent) !important;
+  background: linear-gradient(100deg, rgb(232 153 127 / 0.18), rgb(190 90 60 / 0.08));
+  box-shadow: inset 2px 0 var(--accent);
+}
+:root[data-theme='ember'] .upgrade-card {
+  border-color: rgb(232 153 127 / 0.25);
+  background: linear-gradient(145deg, rgb(232 153 127 / 0.1), rgb(80 40 30 / 0.1));
+  color: var(--ink-1);
+}
+:root[data-theme='ember'] .upgrade-card strong { color: var(--ink-1); }
+:root[data-theme='ember'] .upgrade-card small { color: var(--ink-3); }
+:root[data-theme='ember'] .upgrade-card button { color: var(--accent); }
+
+:root[data-theme='ember'] :is(
+    .hero-panel, .optical-panel, .optical-surface, .playlist-card, .library-card,
+    .search-box, .mood-tile, .upgrade-card
+  ) {
+  border-color: rgb(232 153 127 / 0.25);
+  color: var(--ink-1);
+}
+
+:root[data-theme='ember'] .hero-panel {
+  background: linear-gradient(115deg, rgb(40, 32, 30, .92), rgb(28, 22, 24, .9) 68%, rgb(34, 26, 28, .92));
+  box-shadow: inset 0 1px 0 rgb(255 226 212 / 0.26), inset 0 -1px 0 rgb(232 153 127 / 0.16), 0 25px 75px rgb(0 0 0 / 0.4);
+}
+
+:root[data-theme='ember'] :is(.mini-player, .floating-dock, .player-content, .queue-drawer, .toast) {
+  background: linear-gradient(160deg, #404147, #2b2c31);
+  border: 1px solid rgb(232 153 127 / 0.3);
+  color: var(--ink-1);
+  box-shadow: 0 40px 80px -26px rgb(0 0 0 / 0.8), inset 0 1px 0 rgb(255 226 212 / 0.22), 0 0 0 1px rgb(0 0 0 / 0.4);
+}
+
+:root[data-theme='ember'] .topbar,
+:root[data-theme='ember'] .breadcrumb,
+:root[data-theme='ember'] .section-heading,
+:root[data-theme='ember'] .section-heading p,
+:root[data-theme='ember'] .page-title .eyebrow,
+:root[data-theme='ember'] .greeting-chip,
+:root[data-theme='ember'] .footer,
+:root[data-theme='ember'] .empty-state p,
+:root[data-theme='ember'] .music-card > small,
+:root[data-theme='ember'] .playlist-card small,
+:root[data-theme='ember'] .library-card small,
+:root[data-theme='ember'] .track-copy small,
+:root[data-theme='ember'] .track-duration,
+:root[data-theme='ember'] .provider-tag {
+  color: var(--ink-3);
+}
+:root[data-theme='ember'] .breadcrumb strong,
+:root[data-theme='ember'] .section-heading h2,
+:root[data-theme='ember'] .music-card > strong,
+:root[data-theme='ember'] .playlist-card strong,
+:root[data-theme='ember'] .library-card strong,
+:root[data-theme='ember'] .track-copy strong,
+:root[data-theme='ember'] .empty-state h3 {
+  color: var(--ink-1);
+}
+:root[data-theme='ember'] .topbar { border-bottom-color: rgb(0 0 0 / 0.4); }
+:root[data-theme='ember'] .icon-button { color: var(--ink-2); }
+:root[data-theme='ember'] .icon-button:hover { background: rgb(255 255 255 / 0.08); color: var(--ink-1); }
+:root[data-theme='ember'] .text-link { color: var(--accent); }
+:root[data-theme='ember'] .greeting-chip { border-color: rgb(0 0 0 / 0.4); }
+
+/* Primary action: a copper-rimmed pill with a hot inner glow. */
+:root[data-theme='ember'] .primary-button {
+  background: linear-gradient(170deg, #4a3a36, #34272a);
+  color: #ffd9c9;
+  border: 1px solid rgb(232 153 127 / 0.75);
+  box-shadow:
+    0 0 18px -2px rgb(232 153 127 / 0.45),
+    inset 0 0 14px rgb(232 153 127 / 0.2),
+    inset 0 1px 0 rgb(255 226 212 / 0.3);
+}
+:root[data-theme='ember'] .secondary-button {
+  background: rgb(255 255 255 / 0.055);
+  color: var(--ink-1);
+  box-shadow: none;
+}
+:root[data-theme='ember'] .glass-button { color: var(--ink-1); border-color: rgb(232 153 127 / 0.2); }
+:root[data-theme='ember'] .glass-button:hover { color: var(--ink-1); }
+:root[data-theme='ember'] .dock-item { color: var(--ink-2); }
+:root[data-theme='ember'] .dock-item:hover { color: var(--ink-1); }
+:root[data-theme='ember'] .dock-active {
+  color: var(--accent) !important;
+  background: linear-gradient(120deg, rgb(232 153 127 / 0.22), rgb(190 90 60 / 0.1));
+  box-shadow: inset 0 0 0 1px rgb(232 153 127 / 0.25), 0 0 18px -4px rgb(232 153 127 / 0.4);
+}
+
+:root[data-theme='ember'] .toast { color: var(--ink-1); }
+:root[data-theme='ember'] .drawer-scrim { background: rgb(8 8 10 / 0.62); }
+:root[data-theme='ember'] .player-overlay { background: #0a0910; }
+:root[data-theme='ember'] .filter-row button {
+  color: var(--ink-2);
+  border-color: rgb(0 0 0 / 0.4);
+  background: rgb(255 255 255 / 0.04);
+}
+:root[data-theme='ember'] .filter-active {
+  color: var(--accent) !important;
+  background: rgb(232 153 127 / 0.16) !important;
+  border-color: rgb(232 153 127 / 0.4) !important;
+}
+
+/* ============================================================================
+   PORCELAIN — the base SONORA look. No colour overrides; only the motion
+   tokens above apply. The token values match the dark defaults so any
+   component reading them stays consistent with styles.css.
+   ========================================================================== */
+
+:root[data-theme='porcelain'] {
+  color-scheme: dark;
+  --board-0: #09090f;
+  --board-1: #0d0d15;
+  --board-2: #14141f;
+  --stage-0: #09090f;
+  --stage-1: #11111c;
+  --ink-1: #f4f2fb;
+  --ink-2: #c8c4d4;
+  --ink-3: #92909f;
+  --ink-4: #656273;
+  --text-1: var(--ink-1);
+  --text-2: var(--ink-2);
+  --text-3: var(--ink-3);
+  --accent: #a78bfa;
+  --accent-strong: #8c6be9;
+  --accent-ink: #0f0c1a;
+  --accent-glow: rgb(167 139 250 / 28%);
+  --glass-strength: 0.62;
+  --glass-blur-px: 0px;
+}
+
+/* ============================================================================
+   Degrade honestly
+   ========================================================================== */
+
+/* Lite / Off, and the OS transparency preference: opaque body, no backdrop work. */
+:root[data-theme='liquid'][data-glass='lite'],
+:root[data-theme='liquid'][data-glass='off'] {
+  --lg-filter: none;
+  --glass-strength: 0.95;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme='liquid'] {
+    --lg-filter: none;
+    --glass-strength: 1;
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-theme='liquid'] {
+    --lg-fill-a: rgb(255 255 255 / 0.9);
+    --lg-fill-b: rgb(240 247 255 / 0.84);
+    --lg-fill-sheet: rgb(250 253 255 / 0.97);
+  }
+}
+
+/* A surface the WebGL renderer is drawing must not also paint a CSS body. This
+   sits above the theme rules by specificity (data-glass-renderer lives on the
+   same <html> element as data-theme). */
+:root[data-theme][data-glass-renderer='webgl'] .glass[data-glass-active='true'] {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: rgb(255 255 255 / 0.1);
+}
+
+:root[data-theme='liquid'][data-glass-renderer='webgl'] .glass[data-glass-active='true'] {
+  border-color: rgb(255 255 255 / 0.55);
+  box-shadow: var(--lg-cast);
+}
+
+/* ============================================================================
+   Appearance studio (Settings → Appearance) + settings page
+   ========================================================================== */
+
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.settings-card {
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.085));
+  border-radius: 18px;
+  padding: 24px;
+  background: var(--porcelain-1, rgba(255, 255, 255, 0.04));
+  box-shadow: var(--porcelain-raised-flat, 0 8px 24px rgba(0, 0, 0, 0.2));
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.06));
+}
+.setting:last-child { border-bottom: 0; }
+
+.setting__text { display: grid; gap: 3px; min-width: 0; }
+.setting__label { font-weight: 600; font-size: var(--fs-sm); color: var(--ink-1, #f4f2fb); margin: 0; }
+.setting__hint { font-size: var(--fs-xs); color: var(--ink-3, #92909f); margin: 0; line-height: 1.45; }
+
+.segmented {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--board-1, rgba(255, 255, 255, 0.05));
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+}
+.segmented--sm button {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3, #92909f);
+  padding: 6px 14px;
+  border-radius: 9px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--fx-fast) var(--fx-ease), background var(--fx-fast) var(--fx-ease);
+}
+.segmented--sm button[data-active] {
+  color: var(--accent-ink, #fff);
+  background: var(--accent, #a78bfa);
+  box-shadow: 0 2px 8px -2px var(--accent-glow, transparent);
+}
+
+.studio { display: flex; flex-direction: column; gap: var(--s-5); }
+
+.studio__themes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--s-3);
+}
+
+.themecard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  text-align: left;
+  color: var(--ink-1, #f4f2fb);
+  background: var(--porcelain-1, rgba(255, 255, 255, 0.05));
+  box-shadow: var(--porcelain-raised-flat, 0 6px 16px rgba(0, 0, 0, 0.2));
+  cursor: pointer;
+  transition: transform var(--fx-mid) var(--fx-spring), box-shadow var(--fx-mid) var(--fx-ease), border-color var(--fx-fast) linear;
+}
+
+.themecard:hover { transform: translateY(-2px); }
+.themecard:active { transform: scale(0.97); }
+
+.themecard[aria-pressed='true'] {
+  border-color: var(--accent, #a78bfa);
+  box-shadow: var(--porcelain-raised-flat, 0 6px 16px rgba(0, 0, 0, 0.2)), 0 0 0 3px var(--accent-glow, transparent);
+}
+
+.themecard__swatch {
+  display: flex;
+  height: 54px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08);
+}
+
+.themecard__swatch i { flex: 1; }
+.themecard__label { font-weight: 650; font-size: var(--fs-sm); }
+.themecard__blurb { font-size: var(--fs-xs); color: var(--ink-3, #92909f); line-height: 1.4; }
+
+.studio__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.studio__label { font-weight: 600; font-size: var(--fs-sm); color: var(--ink-1, #f4f2fb); }
+.studio__hint { font-size: var(--fs-xs); color: var(--ink-3, #92909f); line-height: 1.45; margin-top: 2px; }
+
+.studio__colors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--s-3);
+}
+
+.colorpick {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--porcelain-1, rgba(255, 255, 255, 0.05));
+  box-shadow: var(--porcelain-sunken, inset 0 2px 6px rgba(0, 0, 0, 0.3));
+}
+
+.colorpick input[type='color'] {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 2px solid rgb(255 255 255 / 0.8);
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
+}
+
+.colorpick input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
+.colorpick input[type='color']::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.colorpick input[type='color']::-moz-color-swatch { border: 0; border-radius: 50%; }
+
+.colorpick__text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.colorpick__name { font-size: var(--fs-sm); font-weight: 600; color: var(--ink-1, #f4f2fb); }
+.colorpick__value { font-size: var(--fs-xs); color: var(--ink-3, #92909f); font-variant-numeric: tabular-nums; }
+
+.colorpick__reset {
+  border: 0;
+  background: none;
+  color: var(--ink-3, #92909f);
+  font-size: var(--fs-xs);
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 4px;
+}
+
+.studio__range {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3.2em;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.studio__range input[type='range'] {
+  width: 100%;
+  height: 28px;
+  accent-color: var(--accent, #a78bfa);
+  background: none;
+  cursor: pointer;
+}
+
+.studio__num { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--ink-2, #c8c4d4); text-align: right; }
+
+.studio__contrast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  padding: var(--s-3);
+  border-radius: var(--r-md);
+  background: var(--porcelain-1, rgba(255, 255, 255, 0.05));
+  box-shadow: var(--porcelain-sunken, inset 0 2px 6px rgba(0, 0, 0, 0.3));
+  font-size: var(--fs-sm);
+  color: var(--ink-1, #f4f2fb);
+}
+
+.studio__sample {
+  flex: 1 1 200px;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+  background: var(--board-1, #0d0d15);
+  color: var(--ink-1, #f4f2fb);
+  font-weight: 600;
+}
+
+.studio__sample small { display: block; color: var(--ink-3, #92909f); font-weight: 450; }
+
+.studio__badge {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  background: var(--accent, #a78bfa);
+  color: var(--accent-ink, #0f0c1a);
+}
+
+.studio__badge[data-ok='false'] { background: #b3402e; color: #fff; }
+
+.studio__actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+
+@media (max-width: 560px) {
+  .studio__row { grid-template-columns: 1fr; }
+}
+
+/* Reduced motion: the studio's own transitions collapse too. */
+@media (prefers-reduced-motion: reduce) {
+  .themecard, .themecard:hover, .themecard:active { transition: none; transform: none; }
+}

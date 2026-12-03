@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { AudioLines, Bell, ChevronRight, Compass, Disc3, Heart, Home, Library, ListMusic, Mic2, Music2, Play, Plus, Search, Settings2, Sparkles, Volume2, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AudioLines, Bell, ChevronRight, Compass, Disc3, Heart, Home, Library, ListMusic, Music2, Play, Plus, Search, Settings2, Sparkles, Volume2, X } from 'lucide-react'
 import type { Playlist, SearchType, Track } from './types/music'
 import { demoHome, demoPlaylists, demoTracks } from './data/demo'
 import { musicApi } from './services/musicApi'
@@ -9,9 +9,14 @@ import Player from './components/Player'
 import GlassEngine from './components/GlassEngine'
 import { GlassSurface } from './components/GlassSurface'
 import { GlassDock } from './components/GlassDock'
+import { AppearanceStudio } from './components/AppearanceStudio'
+import { useSettings } from './lib/settings'
+import { useAppearance } from './lib/useAppearance'
+import { useArtAccents } from './lib/useArtAccents'
+import { useOptical } from './graphics/context/OpticalContext'
 import { clearGlass, smokedGlass, crystalGlass, holographicGlass, liquidChrome, frostedCrystal } from './graphics/materials/types'
 
-type Page = 'Home' | 'Search' | 'Explore' | 'Favorites' | 'Library'
+type Page = 'Home' | 'Search' | 'Explore' | 'Favorites' | 'Library' | 'Settings'
 const nav: { name: Page; icon: typeof Home }[] = [
   { name: 'Home', icon: Home },
   { name: 'Search', icon: Search },
@@ -20,8 +25,15 @@ const nav: { name: Page; icon: typeof Home }[] = [
   { name: 'Library', icon: Library },
 ]
 
+// Nav order for direction detection (forward = higher index, back = lower).
+const navOrder: Page[] = ['Home', 'Search', 'Explore', 'Favorites', 'Library', 'Settings']
+
 function App() {
+  const { settings, patch } = useSettings()
+  const { setRunning, setLevel } = useOptical()
+
   const [page, setPage] = useState<Page>('Home')
+  const [dir, setDir] = useState<'forward' | 'back'>('forward')
   const [home, setHome] = useState(demoHome)
   const [playlists, setPlaylists] = useState<Playlist[]>(demoPlaylists)
   const [current, setCurrent] = useState<Track | null>(null)
@@ -33,6 +45,23 @@ function App() {
   const [filter, setFilter] = useState<SearchType>('all')
   const [liked, setLiked] = useState<string[]>(['d1', 'd4'])
   const [toast, setToast] = useState('')
+
+  // Artwork accent colours feed the renderer scene (tinted ~40% in light themes).
+  const artAccents = useArtAccents(current?.artwork ?? null)
+  // Single place that writes data-theme / data-glass and pushes scene colour to
+  // the OpticalEngine.
+  useAppearance(settings, artAccents)
+
+  // Glass on/off is live state: switching off stops the renderer, switching back
+  // on restarts it. Not read once at boot.
+  useEffect(() => {
+    setRunning(settings.glass !== 'off')
+  }, [settings.glass, setRunning])
+
+  // Quality is live too: changing it re-profiles the renderer immediately.
+  useEffect(() => {
+    setLevel(settings.quality)
+  }, [settings.quality, setLevel])
 
   useEffect(() => {
     musicApi.home().then(setHome)
@@ -79,17 +108,51 @@ function App() {
     play(allTracks[(idx - 1 + allTracks.length) % allTracks.length])
   }
 
+  // Navigate with direction for the slide animation.
+  const go = useCallback((next: Page) => {
+    setPage((cur) => {
+      if (next === cur) return cur
+      const from = navOrder.indexOf(cur)
+      const to = navOrder.indexOf(next)
+      setDir(to >= from ? 'forward' : 'back')
+      return next
+    })
+  }, [])
+
+  // Space bar toggles play/pause, but is ignored when focus is on a
+  // button/link/role=button/input so it never hijacks those controls.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return
+      const el = document.activeElement as HTMLElement | null
+      const interactive =
+        el &&
+        (el.tagName === 'BUTTON' ||
+          el.tagName === 'A' ||
+          el.tagName === 'INPUT' ||
+          el.tagName === 'TEXTAREA' ||
+          el.getAttribute('role') === 'button')
+      if (interactive || el?.isContentEditable) return
+      if (!current) return
+      e.preventDefault()
+      setPlaying((p) => !p)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [current])
+
   const titleText =
     page === 'Home' ? 'Your sound, your space'
       : page === 'Search' ? 'Find your frequency'
         : page === 'Explore' ? 'Explore the sound'
           : page === 'Favorites' ? 'Your favorites'
-            : 'Your library'
+            : page === 'Library' ? 'Your library'
+              : 'Appearance'
 
   const SectionTitle = ({ title, sub }: { title: string; sub?: string }) => (
     <div className="section-heading">
       <div><h2>{title}</h2>{sub && <p>{sub}</p>}</div>
-      <button className="text-link" onClick={() => setPage('Explore')}>See all <ChevronRight size={15} /></button>
+      <button className="text-link" onClick={() => go('Explore')}>See all <ChevronRight size={15} /></button>
     </div>
   )
 
@@ -258,6 +321,74 @@ function App() {
     </>
   )
 
+  const renderSettings = () => (
+    <div className="settings-page">
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">YOUR SPACE</span>
+          <h1>Appearance</h1>
+        </div>
+      </div>
+      <div className="settings-card">
+        <AppearanceStudio settings={settings} onSettings={patch} />
+      </div>
+      <div className="settings-card">
+        <div className="setting">
+          <div className="setting__text">
+            <p className="setting__label">Glass</p>
+            <p className="setting__hint">Full WebGL optical rendering, a lite mode, or stopped entirely.</p>
+          </div>
+          <div className="segmented segmented--sm" role="radiogroup" aria-label="Glass">
+            {(['on', 'lite', 'off'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={settings.glass === value}
+                data-active={settings.glass === value || undefined}
+                onClick={() => patch({ glass: value })}
+              >
+                {value === 'on' ? 'On' : value === 'lite' ? 'Lite' : 'Off'}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="setting">
+          <div className="setting__text">
+            <p className="setting__label">Quality</p>
+            <p className="setting__hint">Render resolution and effect level. Lower saves battery on mobile.</p>
+          </div>
+          <div className="segmented segmented--sm" role="radiogroup" aria-label="Quality">
+            {(['low', 'medium', 'high'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={settings.quality === value}
+                data-active={settings.quality === value || undefined}
+                onClick={() => patch({ quality: value })}
+              >
+                {value[0].toUpperCase() + value.slice(1)}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+
+  // Keyed by page + direction so every navigation mounts a fresh route element
+  // and the slide animation plays. fill-mode is `backwards` (see themes.css), so
+  // no transform is left pinned on the wrapper after the animation ends.
+  const renderPage = () => {
+    if (page === 'Home') return renderHome()
+    if (page === 'Search') return renderSearch()
+    if (page === 'Explore') return renderExplore()
+    if (page === 'Favorites') return renderFavorites()
+    if (page === 'Library') return renderLibrary()
+    return renderSettings()
+  }
+
   return (
     <GlassEngine>
       <div className="app-shell optical-shell">
@@ -269,20 +400,20 @@ function App() {
           <div className="sidebar-label">DISCOVER</div>
           <nav>
             {nav.map(({ name, icon: Icon }) => (
-              <button key={name} className={page === name ? 'side-active' : ''} onClick={() => setPage(name)}><Icon size={18} />{name}</button>
+              <button key={name} className={page === name ? 'side-active' : ''} onClick={() => go(name)}><Icon size={18} />{name}</button>
             ))}
           </nav>
           <div className="sidebar-label collection-label">YOUR COLLECTION</div>
-          <button className="side-collection" onClick={() => setPage('Library')}><ListMusic size={17} /> Playlists</button>
-          <button className="side-collection" onClick={() => setPage('Favorites')}><Heart size={17} /> Liked songs</button>
+          <button className="side-collection" onClick={() => go('Library')}><ListMusic size={17} /> Playlists</button>
+          <button className="side-collection" onClick={() => go('Favorites')}><Heart size={17} /> Liked songs</button>
           <div className="sidebar-bottom">
             <div className="upgrade-card">
               <Sparkles size={17} />
               <strong>Make room for more.</strong>
               <small>Discover something unexpected.</small>
-              <button onClick={() => setPage('Explore')}>Explore music <ChevronRight size={14} /></button>
+              <button onClick={() => go('Explore')}>Explore music <ChevronRight size={14} /></button>
             </div>
-            <button className="profile-button">
+            <button className="profile-button" onClick={() => go('Settings')}>
               <div className="profile-avatar">S</div>
               <span><strong>Your space</strong><small>Guest account</small></span>
               <Settings2 size={17} />
@@ -300,17 +431,19 @@ function App() {
           <div className="page-content">
             <div className="page-title">
               <div>
-                <span className="eyebrow">{page === 'Home' ? 'GOOD MUSIC, GOOD COMPANY' : 'YOUR PERSONAL MUSIC SPACE'}</span>
+                <span className="eyebrow">{page === 'Home' ? 'GOOD MUSIC, GOOD COMPANY' : page === 'Settings' ? 'YOUR SPACE' : 'YOUR PERSONAL MUSIC SPACE'}</span>
                 <h1>{titleText}<span>.</span></h1>
               </div>
               {page === 'Home' && <div className="greeting-chip"><span className="live-dot" /> YOUR SOUND IS ON</div>}
             </div>
-            {page === 'Home' ? renderHome() : page === 'Search' ? renderSearch() : page === 'Explore' ? renderExplore() : page === 'Favorites' ? renderFavorites() : renderLibrary()}
-            <footer className="footer">
-              <span>SONORA © 2026</span>
-              <span>Independent sound. Open possibilities.</span>
-              <span>Music is better shared.</span>
-            </footer>
+            <div className="route" data-dir={dir} key={`${page}-${dir}`}>
+              {renderPage()}
+              <footer className="footer">
+                <span>SONORA © 2026</span>
+                <span>Independent sound. Open possibilities.</span>
+                <span>Music is better shared.</span>
+              </footer>
+            </div>
           </div>
         </main>
         {current && (
@@ -337,7 +470,7 @@ function App() {
             id: name,
             label: name,
             icon: <Icon size={19} strokeWidth={page === name ? 2.2 : 1.7} />,
-            onClick: () => setPage(name),
+            onClick: () => go(name),
           }))}
           activeId={page}
         />
@@ -355,8 +488,8 @@ function App() {
           />
         )}
         {queueOpen && (
-          <div className="drawer-scrim" onClick={() => setQueueOpen(false)}>
-            <div className="queue-drawer" onClick={(e) => e.stopPropagation()}>
+          <div className="drawer-scrim sheet-scrim" onClick={() => setQueueOpen(false)}>
+            <div className="queue-drawer sheet" onClick={(e) => e.stopPropagation()}>
               <div className="drawer-head">
                 <div><span className="eyebrow">UP NEXT</span><h2>Your queue</h2></div>
                 <button className="icon-button" onClick={() => setQueueOpen(false)}><X /></button>

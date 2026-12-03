@@ -5,14 +5,15 @@
  * unavailable.
  */
 
-import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { forwardRef, useId, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { useOptical } from '../graphics/context/OpticalContext'
 import { useGlassSurface } from '../graphics/hooks/useGlassSurface'
 import { clearGlass, crystalGlass, type GlassMaterial } from '../graphics/materials/types'
 
 type GlassButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   material?: GlassMaterial
-  id: string
+  /** Surface id for the optical engine. Auto-generated when omitted. */
+  id?: string
   active?: boolean
   children: ReactNode
 }
@@ -22,9 +23,11 @@ export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(funct
   _ref,
 ) {
   const { supported } = useOptical()
+  const autoId = useId()
+  const surfaceId = id ?? `glass-btn-${autoId}`
   // Selection state uses crystal glass for a brighter optical response.
   const mat = active ? crystalGlass : material
-  const glassRef = useGlassSurface({ material: mat, id, active })
+  const glassRef = useGlassSurface({ material: mat, id: surfaceId, active })
 
   const classes = supported
     ? `glass-button ${active ? 'glass-button-active' : ''} ${className}`
@@ -32,7 +35,7 @@ export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(funct
 
   return (
     <button
-      ref={glassRef as React.RefObject<HTMLButtonElement>}
+      ref={glassRef as React.Ref<HTMLButtonElement>}
       className={classes}
       style={{ background: 'transparent', ...style }}
       {...rest}

@@ -86,8 +86,11 @@ export type WebGLCapability = {
 export function detectWebGL2(canvas?: HTMLCanvasElement): WebGLCapability {
   try {
     const c = canvas || document.createElement('canvas')
+    // Opaque canvas: the engine paints a full opaque base ambience every frame,
+    // so the drawing buffer never needs an alpha channel. This keeps the canvas
+    // from turning partly transparent under glass.
     const gl = c.getContext('webgl2', {
-      alpha: true,
+      alpha: false,
       antialias: false,
       depth: false,
       stencil: false,

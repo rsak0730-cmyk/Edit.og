@@ -35,7 +35,7 @@ export const GlassSurface = forwardRef<HTMLElement, GlassSurfaceProps>(function 
 
   return (
     <div
-      ref={glassRef as React.RefObject<HTMLDivElement>}
+      ref={glassRef as React.Ref<HTMLDivElement>}
       className={classes}
       style={{ background: 'transparent', ...style }}
     >

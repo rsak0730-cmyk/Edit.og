@@ -23,7 +23,7 @@ export function GlassSlider({ id, material = clearGlass, active = false, classNa
   // The glass surface is a wrapper; the range input sits inside.
   return (
     <div
-      ref={glassRef as React.RefObject<HTMLDivElement>}
+      ref={glassRef as React.Ref<HTMLDivElement>}
       className={supported ? `glass-slider optical-surface ${className}` : `glass-slider optical-surface no-webgl-surface ${className}`}
       style={{ background: 'transparent', padding: '6px 0', ...style }}
     >

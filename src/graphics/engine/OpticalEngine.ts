@@ -3,19 +3,25 @@
  *
  * Owns a single full-screen WebGL2 canvas and runs a render loop that:
  *   1. Renders an animated background scene to an offscreen framebuffer texture
- *      (the "scene behind the glass").
+ *      (the "scene behind the glass"). The scene is theme-aware: a base colour
+ *      and a light/dark flag drive whether the board is a tinted wash (light) or
+ *      an additive aurora glow (dark), and three accent uniforms carry the
+ *      theme's aurora masses.
  *   2. For each registered glass surface, renders the glass shader (refraction,
  *      chromatic dispersion, Fresnel reflections, GPU frost, liquid distortion,
  *      specular highlights) sampling the scene texture, clipped to the surface's
- *      rectangle via the scissor test.
+ *      rectangle via the scissor test. In light scenes the glass body lifts to
+ *      milk glass so text on a light board stays readable.
  *
  * Glass surfaces register their screen rectangle + material + interaction state.
  * The canvas has pointer-events: none, so HTML elements handle interaction; the
  * engine only renders visuals. HTML glass elements are transparent so the
  * rendered glass shows through, with text/icons on top.
  *
- * Performance: adaptive resolution, frame-rate caps, quality-gated features,
- * visibility pausing, and full GPU resource cleanup on dispose.
+ * Performance & robustness: adaptive resolution, frame-rate caps, quality-gated
+ * features, visibility pausing, uniform-location caching, opaque canvas with
+ * correct blend funcs, webglcontextlost recovery, plate pruning for elements
+ * removed without React cleanup, and full GPU resource cleanup on dispose.
  */
 
 import { QualityManager } from './QualityManager'
@@ -24,6 +30,21 @@ import { Renderer } from './Renderer'
 import { backgroundVert, backgroundFrag } from '../shaders/background'
 import { glassVert, glassFrag } from '../shaders/glass'
 import type { GlassMaterial } from '../materials/types'
+
+/** Aurora accent masses handed to the background + glass shaders. */
+export type AccentColors = {
+  a: [number, number, number]
+  b: [number, number, number]
+  c: [number, number, number]
+}
+
+/** Theme-driven scene the renderer paints behind the glass. */
+export type SceneTheme = {
+  /** Base board colour, 0..1 sRGB. */
+  base: [number, number, number]
+  /** 1 = light scene (tinted wash + milk glass), 0 = dark (additive glow). */
+  light: number
+}
 
 export type GlassSurfaceState = {
   id: string
@@ -42,6 +63,8 @@ export type GlassSurfaceState = {
   mouseActive: boolean
   /** Whether the surface is in an active/selected state. */
   active: boolean
+  /** Owning DOM element (for pruning surfaces removed without cleanup). */
+  el?: HTMLElement | null
 }
 
 type EngineListener = (state: { supported: boolean; level: string }) => void
@@ -53,7 +76,7 @@ export class OpticalEngine {
   private renderer: Renderer
   private gl: WebGL2RenderingContext
 
-  private bgProgram: { program: WebGLProgram; uniforms: Record<string, WebGLUniformLocation | null> }
+  private bgProgram: { program: WebGLProgram; uniforms: Record<string, WebGLUniformLocation | null>; attribs: Record<string, number> }
   private glassProgram: { program: WebGLProgram; uniforms: Record<string, WebGLUniformLocation | null>; attribs: Record<string, number> }
 
   private sceneTexture: WebGLTexture
@@ -70,6 +93,17 @@ export class OpticalEngine {
   private lastFrame = 0
   private visible = !document.hidden
 
+  // Theme state — live, updated by useAppearance; not read once at boot.
+  private sceneTheme: SceneTheme = { base: [0.1, 0.105, 0.118], light: 0 }
+  private accents: AccentColors = {
+    a: [0.55, 0.26, 0.18],
+    b: [0.42, 0.22, 0.2],
+    c: [0.28, 0.12, 0.09],
+  }
+
+  private disposed = false
+  private contextLost = false
+
   constructor(canvas: HTMLCanvasElement, qm: QualityManager) {
     this.canvas = canvas
     this.qm = qm
@@ -81,7 +115,7 @@ export class OpticalEngine {
 
     // Background program.
     const bg = this.res.getProgram('background', backgroundVert, backgroundFrag)
-    this.bgProgram = { program: bg.program, uniforms: bg.uniforms }
+    this.bgProgram = { program: bg.program, uniforms: bg.uniforms, attribs: bg.attribs }
 
     // Glass program.
     const glass = this.res.getProgram('glass', glassVert, glassFrag)
@@ -114,6 +148,20 @@ export class OpticalEngine {
     for (const l of this.listeners) l(state)
   }
 
+  /* --------------------------------------------------------------- theme --- */
+
+  /** Update the theme-driven scene (base colour + light/dark flag). */
+  setSceneTheme(theme: SceneTheme): void {
+    this.sceneTheme = theme
+  }
+
+  /** Update the aurora accent masses used by the background shader. */
+  setAccents(accents: AccentColors): void {
+    this.accents = accents
+  }
+
+  /* ------------------------------------------------------------- surfaces --- */
+
   /** Register a glass surface. */
   registerSurface(state: GlassSurfaceState): void {
     this.surfaces.set(state.id, state)
@@ -130,6 +178,18 @@ export class OpticalEngine {
   unregisterSurface(id: string): void {
     this.surfaces.delete(id)
   }
+
+  /** Adopt surfaces that registered before the engine existed (context recovery). */
+  adoptPending(states: GlassSurfaceState[]): void {
+    for (const s of states) this.surfaces.set(s.id, s)
+  }
+
+  /** Number of currently registered surfaces. */
+  get surfaceCount(): number {
+    return this.surfaces.size
+  }
+
+  /* --------------------------------------------------------------- quality --- */
 
   /** Set the quality level. */
   setQualityLevel(level: 'low' | 'medium' | 'high'): void {
@@ -159,9 +219,11 @@ export class OpticalEngine {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, this.sceneWidth, this.sceneHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
   }
 
+  /* ------------------------------------------------------------- lifecycle --- */
+
   /** Start the render loop. */
   start(): void {
-    if (this.running || !this.qm.isSupported) {
+    if (this.running || !this.qm.isSupported || this.disposed || this.contextLost) {
       this.emit()
       return
     }
@@ -172,11 +234,28 @@ export class OpticalEngine {
     this.loop()
   }
 
-  /** Stop the render loop. */
+  /** Stop the render loop. Switching back on restarts it (live state). */
   stop(): void {
     this.running = false
     if (this.raf) cancelAnimationFrame(this.raf)
     this.raf = 0
+  }
+
+  /** Live toggle: stop or restart the renderer without disposing. */
+  setRunning(on: boolean): void {
+    if (on) this.start()
+    else this.stop()
+  }
+
+  /** Mark the context as lost; stops rendering. Called by the context-lost handler. */
+  handleContextLost(): void {
+    this.contextLost = true
+    this.stop()
+  }
+
+  /** Mark the context as restored; the provider rebuilds the engine on a fresh canvas. */
+  handleContextRestored(): void {
+    this.contextLost = false
   }
 
   private loop = (): void => {
@@ -206,6 +285,14 @@ export class OpticalEngine {
     const la = [0.5 + 0.2 * Math.sin(t * 0.2), 0.3 + 0.15 * Math.cos(t * 0.17)]
     const lb = [0.4 + 0.2 * Math.cos(t * 0.15), 0.7 + 0.15 * Math.sin(t * 0.19)]
 
+    // Prune surfaces whose owning element left the DOM without React cleanup.
+    for (const [id, surf] of this.surfaces) {
+      if (surf.el && !surf.el.isConnected) this.surfaces.delete(id)
+    }
+
+    const bgU = this.bgProgram.uniforms
+    const bgAttribLoc = this.bgProgram.attribs['p'] ?? 0
+
     // --- Background pass: render scene to framebuffer texture ----------
     // (half-res, for sampling by the glass shader).
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFramebuffer)
@@ -214,7 +301,6 @@ export class OpticalEngine {
     gl.clear(gl.COLOR_BUFFER_BIT)
 
     gl.useProgram(this.bgProgram.program)
-    const bgU = this.bgProgram.uniforms
     gl.uniform1f(bgU.uTime, t)
     gl.uniform2f(bgU.uRes, this.sceneWidth, this.sceneHeight)
     if (profile.dynamicLighting) {
@@ -224,7 +310,12 @@ export class OpticalEngine {
       gl.uniform2f(bgU.uLightA, 0.5, 0.5)
       gl.uniform2f(bgU.uLightB, 0.5, 0.5)
     }
-    const bgAttribLoc = gl.getAttribLocation(this.bgProgram.program, 'p')
+    // Theme-driven scene.
+    gl.uniform3f(bgU.uBase, this.sceneTheme.base[0], this.sceneTheme.base[1], this.sceneTheme.base[2])
+    gl.uniform1f(bgU.uLightMode, this.sceneTheme.light)
+    gl.uniform3f(bgU.uAccentA, this.accents.a[0], this.accents.a[1], this.accents.a[2])
+    gl.uniform3f(bgU.uAccentB, this.accents.b[0], this.accents.b[1], this.accents.b[2])
+    gl.uniform3f(bgU.uAccentC, this.accents.c[0], this.accents.c[1], this.accents.c[2])
     this.renderer.bindQuad(this.bgProgram.program, bgAttribLoc)
     this.renderer.drawQuad()
 
@@ -245,18 +336,26 @@ export class OpticalEngine {
       gl.uniform2f(bgU.uLightA, 0.5, 0.5)
       gl.uniform2f(bgU.uLightB, 0.5, 0.5)
     }
+    gl.uniform3f(bgU.uBase, this.sceneTheme.base[0], this.sceneTheme.base[1], this.sceneTheme.base[2])
+    gl.uniform1f(bgU.uLightMode, this.sceneTheme.light)
+    gl.uniform3f(bgU.uAccentA, this.accents.a[0], this.accents.a[1], this.accents.a[2])
+    gl.uniform3f(bgU.uAccentB, this.accents.b[0], this.accents.b[1], this.accents.b[2])
+    gl.uniform3f(bgU.uAccentC, this.accents.c[0], this.accents.c[1], this.accents.c[2])
     this.renderer.bindQuad(this.bgProgram.program, bgAttribLoc)
     this.renderer.drawQuad()
 
     // --- Glass pass: render each surface over the base ambience ---------
     gl.useProgram(this.glassProgram.program)
     const gU = this.glassProgram.uniforms
-    const glassAttrib = gl.getAttribLocation(this.glassProgram.program, 'p')
+    const glassAttrib = this.glassProgram.attribs['p'] ?? 0
     this.renderer.bindQuad(this.glassProgram.program, glassAttrib)
 
-    // Enable premultiplied-alpha blending for glass compositing.
+    // Opaque canvas + standard alpha blending so the canvas never turns partly
+    // transparent under glass. blendFuncSeparate keeps the destination alpha
+    // correct (SRC_ALPHA / ONE_MINUS_SRC_ALPHA for colour, ONE / ONE_MINUS_SRC_ALPHA
+    // for alpha) so the glass composites cleanly over the opaque base.
     gl.enable(gl.BLEND)
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
 
     // Bind scene texture to unit 0.
     this.renderer.bindTexture(0, this.sceneTexture)
@@ -264,6 +363,7 @@ export class OpticalEngine {
     gl.uniform1f(gU.uTime, t)
     gl.uniform2f(gU.uSceneRes, this.sceneWidth, this.sceneHeight)
     gl.uniform3f(gU.uLightPos, la[0], la[1], 0.5)
+    gl.uniform1f(gU.uLightMode, this.sceneTheme.light)
 
     // Quality feature flags.
     gl.uniform1f(gU.uRefraction, profile.refraction ? 1 : 0)
@@ -326,12 +426,13 @@ export class OpticalEngine {
 
   /** Full teardown: stop loop, remove listeners, release all GPU resources. */
   dispose(): void {
+    this.disposed = true
     this.stop()
     this.listeners.clear()
     this.surfaces.clear()
-    this.res.dispose()
-    this.renderer.dispose()
-    const ext = this.gl.getExtension('WEBGL_lose_context')
-    if (ext) ext.loseContext()
+    if (!this.contextLost) {
+      this.res.dispose()
+      this.renderer.dispose()
+    }
   }
 }
